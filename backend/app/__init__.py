@@ -2,7 +2,8 @@ import os
 from datetime import timedelta
 import click
 from dotenv import load_dotenv
-from flask import Flask, jsonify, session
+from flask import Flask, jsonify, session, send_from_directory, abort
+from pathlib import Path
 from flask_limiter import Limiter
 from flask_limiter.util import get_remote_address
 from werkzeug.security import generate_password_hash
@@ -12,7 +13,7 @@ from .models import db, User, Exam
 limiter = Limiter(key_func=get_remote_address)
 def create_app(test_config=None):
     load_dotenv()
-    app = Flask(__name__)
+    app = Flask(__name__, static_folder=None)
     app.config.update(SECRET_KEY=os.getenv('SECRET_KEY'), MONGO_URI=os.getenv('MONGO_URI','mongodb://127.0.0.1:27017/'),MONGO_DB_NAME=os.getenv('MONGO_DB_NAME','examease'),SESSION_COOKIE_HTTPONLY=True,SESSION_COOKIE_SAMESITE='Lax',SESSION_COOKIE_SECURE=os.getenv('COOKIE_SECURE')=='true',PERMANENT_SESSION_LIFETIME=timedelta(hours=8),MAX_CONTENT_LENGTH=1024*1024,RATELIMIT_STORAGE_URI=os.getenv('RATELIMIT_STORAGE_URI','memory://'))
     if test_config: app.config.update(test_config)
     if not app.config['SECRET_KEY']: raise RuntimeError('Set SECRET_KEY in backend/.env before starting.')
@@ -20,6 +21,24 @@ def create_app(test_config=None):
     limiter.init_app(app)
     from .controllers.api import api
     app.register_blueprint(api, url_prefix='/api')
+    @app.get('/healthz')
+    def health():
+        db.collection('users').database.command('ping')
+        return jsonify(status='ok')
+    frontend_dist=Path(os.getenv('FRONTEND_DIST', str(Path(__file__).resolve().parents[2] / 'frontend' / 'dist'))).resolve()
+    @app.get('/')
+    @app.get('/<path:path>')
+    def frontend(path=''):
+        if path=='api' or path.startswith('api/'):
+            abort(404)
+        candidate=frontend_dist / path
+        if path and candidate.is_file():
+            return send_from_directory(frontend_dist,path)
+        if path and '.' in Path(path).name:
+            abort(404)
+        if not (frontend_dist / 'index.html').is_file():
+            return jsonify(error='Frontend not built. Run npm run build in frontend/.'),503
+        return send_from_directory(frontend_dist,'index.html')
     @app.after_request
     def security_headers(response):
         response.headers['Cache-Control'] = 'no-store'

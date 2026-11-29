@@ -247,3 +247,20 @@ Test database names start with `examease_test_` and a random identifier; the fix
 
 For deployment, build React with `npm run build`, serve `frontend/dist` through a reverse proxy, and forward `/api` to a production Flask WSGI server on the same origin. Run `worker.py` as a supervised background process. Use HTTPS, a unique secret, `COOKIE_SECURE=true`, an authenticated MongoDB instance, and shared rate-limit storage such as Redis (install the Redis client separately and set `RATELIMIT_STORAGE_URI`). The supplied development server and in-memory limiter are for local use. Back up MongoDB and write document migrations before changing stored document shapes in an existing installation.
 # examhub
+
+## Render deployment
+
+`Dockerfile` builds React and packages it with Flask. `backend/serve.py` initializes MongoDB indexes, starts Gunicorn on Render's `PORT`, and supervises the deadline worker in the same container. `/healthz` checks database connectivity. React and the API share one HTTPS origin, so no cross-origin cookie configuration is needed.
+
+Create a Render web service from this repository using Docker, or use the root `render.yaml` Blueprint. Configure `MONGO_URI` with your hosted MongoDB connection string, `MONGO_DB_NAME=examease`, a random `SECRET_KEY`, and `COOKIE_SECURE=true`. Secrets belong in Render's environment settings; never commit `.env` or API keys. The Docker build excludes local environment files and local database data. MongoDB Atlas network rules must permit the Render service's outbound addresses.
+
+The Blueprint selects the free plan. Free services sleep when idle: the background worker cannot run while the service is asleep. Deadlines remain enforced and expired exams are graded from their last saved answers when the service wakes. For uninterrupted exam hosting and prompt unattended grading, use an always-on paid web service. The supplied supervisor starts both processes and stops the container if either exits, allowing Render to restart it. This configuration intentionally uses one Gunicorn worker so the in-memory rate limiter has one process; use shared limiter storage when scaling to multiple processes or instances.
+
+To test this production startup locally after building React:
+
+```sh
+cd backend
+PORT=10000 ../.venv/bin/python serve.py
+```
+
+Then open http://127.0.0.1:10000. Existing local development commands remain available.

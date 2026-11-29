@@ -285,3 +285,21 @@ def test_mcq_cutoff_and_legacy_edit(client):
     admin(client)
     legacy['title']='Updated legacy title'
     assert request(client,f"/admin/exams/{legacy['id']}",'PUT',legacy).status_code==200
+
+
+def test_production_frontend_health_and_api_boundaries(tmp_path,monkeypatch):
+    root=tmp_path/'dist'
+    (root/'assets').mkdir(parents=True)
+    (root/'index.html').write_text('<!doctype html><title>ExamEase</title>')
+    (root/'assets'/'app.js').write_text('console.log("ExamEase")')
+    monkeypatch.setenv('FRONTEND_DIST',str(root))
+    app=create_app({'TESTING':True,'SECRET_KEY':'test-secret','MONGO_CLIENT':mongomock.MongoClient(),'MONGO_DB_NAME':'frontend_test','RATELIMIT_ENABLED':False})
+    c=app.test_client()
+    assert c.get('/').status_code==200
+    assert b'ExamEase' in c.get('/results').data
+    assert c.get('/assets/app.js').status_code==200
+    assert c.get('/assets/missing.js').status_code==404
+    assert c.get('/api/missing').status_code==404
+    assert c.get('/api/missing').is_json
+    assert c.get('/healthz').json=={'status':'ok'}
+    assert c.get('/').headers['X-Content-Type-Options']=='nosniff'
